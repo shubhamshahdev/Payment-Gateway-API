@@ -1,0 +1,321 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  MERCHANT
+  SUPPORT
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  REFUNDED
+  PARTIALLY_REFUNDED
+  DISPUTED
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum DisputeStatus {
+  NEEDS_RESPONSE
+  UNDER_REVIEW
+  WON
+  LOST
+  CLOSED
+}
+
+enum WebhookEventStatus {
+  PENDING
+  PROCESSING
+  DELIVERED
+  FAILED
+  DEAD_LETTER
+}
+
+enum MerchantStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+}
+
+enum Currency {
+  USD
+  EUR
+  GBP
+  CAD
+  AUD
+  JPY
+  INR
+  BRL
+  CHF
+  SGD
+}
+
+enum PaymentMethod {
+  CARD
+  IDEAL
+  SOFORT
+  BANCONTACT
+  GIROPAY
+  EPS
+  P24
+  BACS
+  BECS
+  SEPA
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  passwordHash  String
+  firstName     String
+  lastName      String
+  role          UserRole  @default(MERCHANT)
+  isActive      Boolean   @default(true)
+  lastLoginAt   DateTime?
+  merchantId    String?
+  merchant      Merchant? @relation(fields: [merchantId], references: [id])
+  apiKeys       ApiKey[]
+  auditLogs     AuditLog[]
+  sessions      Session[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([email])
+  @@index([merchantId])
+  @@map("users")
+}
+
+model Merchant {
+  id             String          @id @default(uuid())
+  companyName    String
+  businessEmail  String          @unique
+  businessPhone  String?
+  websiteUrl     String?
+  description    String?
+  status         MerchantStatus @default(PENDING_VERIFICATION)
+  country        String
+  currency       Currency        @default(USD)
+  stripeAccountId String?
+  webhookUrl     String?
+  webhookSecret  String?
+  users          User[]
+  payments       Payment[]
+  apiKeys        ApiKey[]
+  webhookEvents  WebhookEvent[]
+  disputes       Dispute[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([businessEmail])
+  @@index([status])
+  @@map("merchants")
+}
+
+model ApiKey {
+  id         String       @id @default(uuid())
+  keyPrefix  String
+  keyHash    String
+  name       String
+  merchantId String
+  merchant   Merchant     @relation(fields: [merchantId], references: [id])
+  userId     String?
+  user       User?        @relation(fields: [userId], references: [id])
+  isActive   Boolean      @default(true)
+  lastUsedAt DateTime?
+  expiresAt  DateTime?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@index([keyPrefix])
+  @@index([merchantId])
+  @@index([userId])
+  @@map("api_keys")
+}
+
+model Payment {
+  id                String         @id @default(uuid())
+  amount            Int
+  currency          Currency       @default(USD)
+  status            PaymentStatus @default(PENDING)
+  description       String?
+  metadata          Json?
+  merchantId        String
+  merchant          Merchant       @relation(fields: [merchantId], references: [id])
+  stripePaymentIntentId String?    @unique
+  stripeCheckoutSessionId String?
+  customerId        String?
+  customerEmail     String?
+  customerName      String?
+  paymentMethod     PaymentMethod?
+  paymentMethodId   String?
+  idempotencyKey    String?        @unique
+  refundedAmount    Int            @default(0)
+  refunds           Refund[]
+  disputes          Dispute[]
+  transactions      Transaction[]
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  @@index([merchantId])
+  @@index([status])
+  @@index([stripePaymentIntentId])
+  @@index([idempotencyKey])
+  @@index([createdAt])
+  @@map("payments")
+}
+
+model Transaction {
+  id            String        @id @default(uuid())
+  type          String
+  amount        Int
+  currency      Currency      @default(USD)
+  status        String
+  paymentId     String
+  payment       Payment       @relation(fields: [paymentId], references: [id])
+  stripeId      String?
+  description   String?
+  metadata      Json?
+  createdAt     DateTime      @default(now())
+
+  @@index([paymentId])
+  @@index([stripeId])
+  @@index([createdAt])
+  @@map("transactions")
+}
+
+model Refund {
+  id            String        @id @default(uuid())
+  amount        Int
+  currency      Currency      @default(USD)
+  status        RefundStatus  @default(PENDING)
+  reason        String?
+  stripeRefundId String?
+  paymentId     String
+  payment       Payment       @relation(fields: [paymentId], references: [id])
+  metadata      Json?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([paymentId])
+  @@index([stripeRefundId])
+  @@map("refunds")
+}
+
+model WebhookEvent {
+  id              String              @id @default(uuid())
+  merchantId      String
+  merchant        Merchant            @relation(fields: [merchantId], references: [id])
+  stripeEventId   String?
+  type            String
+  status          WebhookEventStatus  @default(PENDING)
+  payload         Json
+  headers         Json?
+  signature       String?
+  retryCount      Int                 @default(0)
+  maxRetries      Int                 @default(3)
+  lastError       String?
+  processedAt     DateTime?
+  deliveredAt     DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@index([merchantId])
+  @@index([stripeEventId])
+  @@index([status])
+  @@index([type])
+  @@map("webhook_events")
+}
+
+model Dispute {
+  id               String         @id @default(uuid())
+  amount           Int
+  currency         Currency       @default(USD)
+  status           DisputeStatus  @default(NEEDS_RESPONSE)
+  reason           String?
+  stripeDisputeId  String?
+  paymentId        String
+  payment          Payment        @relation(fields: [paymentId], references: [id])
+  merchantId       String
+  merchant         Merchant       @relation(fields: [merchantId], references: [id])
+  evidenceUrl      String?
+  evidenceSubmittedAt DateTime?
+  resolvedAt       DateTime?
+  resolvedBy       String?
+  metadata         Json?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([merchantId])
+  @@index([paymentId])
+  @@index([stripeDisputeId])
+  @@index([status])
+  @@map("disputes")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  action     String
+  entityType String
+  entityId   String?
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  merchantId String?
+  details    Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@index([merchantId])
+  @@index([entityType])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model Session {
+  id            String   @id @default(uuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+  refreshToken  String   @unique
+  deviceInfo    String?
+  ipAddress     String?
+  isRevoked     Boolean  @default(false)
+  expiresAt     DateTime
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([userId])
+  @@index([refreshToken])
+  @@map("sessions")
+}
+
+model IdempotencyRecord {
+  id              String   @id
+  key             String   @unique
+  responseStatusCode Int
+  responseBody    Json
+  createdAt       DateTime @default(now())
+  expiresAt       DateTime
+
+  @@index([key])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
